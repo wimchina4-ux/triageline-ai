@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TriageLine AI — Live Voice Triage Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            surface: '#0f172a',
+            card: '#111c33',
+            borderline: '#1e293b',
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* Crisp subtle scrollbars for demo screen recording */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    @keyframes pulse-ring {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(1.18); }
+    }
+    .pulse-dot { animation: pulse-ring 1.8s ease-in-out infinite; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased selection:bg-sky-500/30">
+  <div class="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-5">
+
+    <!-- Top Header -->
+    <header class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-800/80 pb-4">
+      <div class="flex items-center gap-3.5">
+        <div class="h-10 w-10 rounded-xl bg-gradient-to-br from-sky-500 to-teal-400 flex items-center justify-center shadow-lg shadow-sky-500/20">
+          <svg class="w-5 h-5 text-slate-950" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 5.5a2 2 0 012-2h2.6a1 1 0 01.95.68l1.1 3.3a1 1 0 01-.24 1.03L7.9 10.02a14 14 0 006.08 6.08l1.51-1.51a1 1 0 011.03-.24l3.3 1.1a1 1 0 01.68.95V19a2 2 0 01-2 2h-1C9.82 21 3 14.18 3 6.5v-1z" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2.5">
+            <h1 class="text-xl font-bold tracking-tight text-white">TriageLine AI</h1>
+            <span id="conn-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">
+              <span id="conn-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+              <span id="conn-text">Connecting...</span>
+            </span>
+          </div>
+          <p class="text-xs text-slate-400 mt-0.5">{{ clinic_name }} · Twilio ConversationRelay Voice Triage Monitor</p>
+        </div>
+      </div>
+
+      <!-- Optional Demo Controls (Does not affect live Twilio calls) -->
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold mr-1">Demo Simulator:</span>
+        <button onclick="simulateCall('critical')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 transition active:scale-95">
+          + Critical ER
+        </button>
+        <button onclick="simulateCall('urgent')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition active:scale-95">
+          + Urgent Slot
+        </button>
+        <button onclick="simulateCall('routine')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition active:scale-95">
+          + Routine Slot
+        </button>
+        <button onclick="fetchState()" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition" title="Refresh now">
+          Refresh
+        </button>
+      </div>
+    </header>
+
+    <!-- Stat Cards -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs font-medium text-slate-400">Total Calls Handled</div>
+        <div id="stat-total-calls" class="text-3xl font-bold text-white mt-1.5 tabular-nums">0</div>
+        <div class="text-[11px] text-slate-500 mt-1">Live &amp; completed triage sessions</div>
+      </div>
+      <div class="bg-slate-900/90 border border-rose-900/50 rounded-xl p-4">
+        <div class="text-xs font-medium text-rose-300">Critical ER Escalations</div>
+        <div id="stat-critical" class="text-3xl font-bold text-rose-400 mt-1.5 tabular-nums">0</div>
+        <div class="text-[11px] text-rose-400/70 mt-1">Immediate 911 / ER directive issued</div>
+      </div>
+      <div class="bg-slate-900/90 border border-amber-900/40 rounded-xl p-4">
+        <div class="text-xs font-medium text-amber-300">Urgent Same-Day</div>
+        <div id="stat-urgent" class="text-3xl font-bold text-amber-400 mt-1.5 tabular-nums">0</div>
+        <div class="text-[11px] text-slate-400 mt-1"><span id="stat-urgent-open">0</span> urgent slots open</div>
+      </div>
+      <div class="bg-slate-900/90 border border-emerald-900/40 rounded-xl p-4">
+        <div class="text-xs font-medium text-emerald-300">Routine Booked</div>
+        <div id="stat-routine" class="text-3xl font-bold text-emerald-400 mt-1.5 tabular-nums">0</div>
+        <div class="text-[11px] text-slate-400 mt-1"><span id="stat-routine-open">0</span> routine slots open</div>
+      </div>
+    </section>
+
+    <!-- Main Content Grid -->
+    <main class="grid grid-cols-1 xl:grid-cols-12 gap-5">
+
+      <!-- Left: Call Queue & Live Transcript -->
+      <section class="xl:col-span-7 bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden flex flex-col min-h-[520px]">
+        <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between bg-slate-900">
+          <div>
+            <h2 class="text-sm font-semibold text-white">Live &amp; Recent Call Transcripts</h2>
+            <p class="text-[11px] text-slate-400">Select any call to inspect real-time conversation &amp; tool executions</p>
+          </div>
+          <span id="last-updated" class="text-[11px] text-slate-500 font-mono">--:--:--</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 flex-1 min-h-0">
+          <!-- Call List -->
+          <div id="call-list" class="md:col-span-5 border-b md:border-b-0 md:border-r border-slate-800 overflow-y-auto max-h-[480px] divide-y divide-slate-800/70">
+            <div class="p-6 text-center text-sm text-slate-500">
+              Waiting for incoming calls or click a simulator button above.
+            </div>
+          </div>
+
+          <!-- Transcript Detail -->
+          <div class="md:col-span-7 flex flex-col min-h-0">
+            <div id="transcript-header" class="px-4 py-2.5 border-b border-slate-800/80 bg-slate-950/40 flex items-center justify-between gap-2">
+              <div class="text-xs text-slate-400 truncate">No call selected</div>
+            </div>
+            <div id="transcript-body" class="p-4 space-y-2.5 overflow-y-auto max-h-[430px] flex-1">
+              <div class="text-sm text-slate-500 text-center py-12">
+                Conversation turns, interruptions, and tool actions will appear here live.
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: ER Alerts & Booked Appointments -->
+      <section class="xl:col-span-5 space-y-5">
+
+        <!-- Critical ER Escalation Alerts -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+          <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between bg-rose-950/20">
+            <div class="flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+              <h2 class="text-sm font-semibold text-rose-200">ER Escalation Alerts</h2>
+            </div>
+            <span id="er-count-pill" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30">0</span>
+          </div>
+          <div id="er-list" class="p-3 space-y-2.5 max-h-[210px] overflow-y-auto">
+            <div class="text-xs text-slate-500 text-center py-5">No critical ER escalations flagged.</div>
+          </div>
+        </div>
+
+        <!-- Booked Appointments Table -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+          <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-white">Booked Appointments</h2>
+            <span id="appt-count-pill" class="text-[11px] font-medium text-slate-400">0 total</span>
+          </div>
+          <div class="overflow-x-auto max-h-[260px] overflow-y-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-950/60 text-slate-400 uppercase text-[10px] tracking-wider sticky top-0">
+                <tr>
+                  <th class="py-2.5 px-3 font-semibold">Patient</th>
+                  <th class="py-2.5 px-3 font-semibold">Slot</th>
+                  <th class="py-2.5 px-3 font-semibold">Urgency</th>
+                  <th class="py-2.5 px-3 font-semibold">SMS</th>
+                </tr>
+              </thead>
+              <tbody id="appointments-tbody" class="divide-y divide-slate-800/70">
+                <tr>
+                  <td colspan="4" class="py-6 text-center text-slate-500">No appointments booked yet.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Open Clinic Slots Strip -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-semibold text-slate-300 uppercase tracking-wider">Remaining Clinic Slots</h3>
+            <span class="text-[11px] text-slate-500">Seeded Mock Calendar</span>
+          </div>
+          <div id="slots-strip" class="flex flex-wrap gap-1.5"></div>
+        </div>
+
+      </section>
+    </main>
+  </div>
+
+  <script>
+    let currentState = null;
+    let selectedCallSid = null;
+    let socket = null;
+    let pollTimer = null;
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatTime(iso) {
+      if (!iso) return '';
+      try {
+        const d = new Date(iso);
+        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      } catch {
+        return '';
+      }
+    }
+
+    function urgencyBadge(level) {
+      const u = (level || 'PENDING').toUpperCase();
+      if (u === 'CRITICAL') {
+        return `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wide bg-rose-500/20 text-rose-300 border border-rose-500/40">CRITICAL</span>`;
+      }
+      if (u === 'URGENT') {
+        return `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wide bg-amber-500/20 text-amber-300 border border-amber-500/40">URGENT</span>`;
+      }
+      if (u === 'ROUTINE') {
+        return `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wide bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">ROUTINE</span>`;
+      }
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wide bg-slate-700/60 text-slate-300 border border-slate-600">PENDING</span>`;
+    }
+
+    function smsPill(status) {
+      const s = (status || 'pending').toLowerCase();
+      if (s === 'queued' || s === 'sent' || s === 'delivered') {
+        return `<span class="px-1.5 py-0.5 rounded text-[10px] bg-sky-500/20 text-sky-300 border border-sky-500/30">Sent</span>`;
+      }
+      if (s.includes('dry_run')) {
+        return `<span class="px-1.5 py-0.5 rounded text-[10px] bg-slate-700/70 text-slate-300 border border-slate-600">Dry-run</span>`;
+      }
+      return `<span class="px-1.5 py-0.5 rounded text-[10px] bg-rose-500/15 text-rose-300 border border-rose-500/30">${escapeHtml(s)}</span>`;
+    }
+
+    function setConnectionStatus(mode) {
+      const badge = document.getElementById('conn-badge');
+      const dot = document.getElementById('conn-dot');
+      const text = document.getElementById('conn-text');
+      if (mode === 'live') {
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400 pulse-dot';
+        text.textContent = 'Live WebSocket';
+      } else if (mode === 'polling') {
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30';
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
+        text.textContent = 'Polling Fallback';
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-800 text-slate-400 border border-slate-700';
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-slate-500';
+        text.textContent = 'Connecting...';
+      }
+    }
+
+    function selectCall(callSid) {
+      selectedCallSid = callSid;
+      if (currentState) renderState(currentState);
+    }
+
+    function renderState(state) {
+      currentState = state;
+      const stats = state.stats || {};
+      document.getElementById('stat-total-calls').textContent = stats.total_calls ?? 0;
+      document.getElementById('stat-critical').textContent = stats.critical_er_escalations ?? 0;
+      document.getElementById('stat-urgent').textContent = stats.urgent_same_day ?? 0;
+      document.getElementById('stat-routine').textContent = stats.routine_booked ?? 0;
+      document.getElementById('stat-urgent-open').textContent = stats.available_urgent_slots ?? 0;
+      document.getElementById('stat-routine-open').textContent = stats.available_routine_slots ?? 0;
+      document.getElementById('last-updated').textContent = formatTime(state.generated_at);
+
+      const calls = state.calls || [];
+      if (!selectedCallSid && calls.length > 0) {
+        selectedCallSid = calls[0].call_sid;
+      }
+
+      // Render Call List
+      const callList = document.getElementById('call-list');
+      if (calls.length === 0) {
+        callList.innerHTML = `<div class="p-6 text-center text-xs text-slate-500">Waiting for incoming calls or click a simulator button above.</div>`;
+      } else {
+        callList.innerHTML = calls.map(c => {
+          const active = c.call_sid === selectedCallSid;
+          return `
+            <button onclick="selectCall('${escapeHtml(c.call_sid)}')"
+              class="w-full text-left px-3.5 py-3 transition ${active ? 'bg-sky-500/10 border-l-2 border-sky-400' : 'hover:bg-slate-800/60 border-l-2 border-transparent'}">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-white truncate">${escapeHtml(c.patient_name || c.caller_number || 'Unknown Caller')}</span>
+                ${urgencyBadge(c.urgency_level)}
+              </div>
+              <div class="flex items-center justify-between mt-1.5 text-[11px] text-slate-400">
+                <span class="font-mono truncate max-w-[140px]">${escapeHtml(c.call_sid)}</span>
+                <span>${formatTime(c.updated_at)}</span>
+              </div>
+              ${c.summary ? `<p class="text-[11px] text-slate-400 mt-1 line-clamp-1">${escapeHtml(c.summary)}</p>` : ''}
+            </button>
+          `;
+        }).join('');
+      }
+
+      // Render Transcript
+      const selected = calls.find(c => c.call_sid === selectedCallSid);
+      const tHeader = document.getElementById('transcript-header');
+      const tBody = document.getElementById('transcript-body');
+
+      if (!selected) {
+        tHeader.innerHTML = `<span class="text-xs text-slate-500">No call selected</span>`;
+        tBody.innerHTML = `<div class="text-xs text-slate-500 text-center py-12">Conversation turns, interruptions, and tool actions will appear here live.</div>`;
+      } else {
+        tHeader.innerHTML = `
+          <div class="flex items-center gap-2 min-w-0">
+            ${urgencyBadge(selected.urgency_level)}
+            <span class="text-xs font-semibold text-white truncate">${escapeHtml(selected.patient_name || selected.caller_number)}</span>
+            <span class="text-[11px] text-slate-500 font-mono hidden sm:inline">${escapeHtml(selected.status)}</span>
+          </div>
+          <span class="text-[11px] text-slate-400 font-mono">${escapeHtml(selected.caller_number)}</span>
+        `;
+
+        const messages = selected.messages || [];
+        if (messages.length === 0) {
+          tBody.innerHTML = `<div class="text-xs text-slate-500 text-center py-10">Call started — waiting for speech...</div>`;
+        } else {
+          tBody.innerHTML = messages.map(m => {
+            if (m.role === 'tool') {
+              return `
+                <div class="flex justify-center">
+                  <div class="px-3 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/25 text-[11px] text-indigo-200 font-mono max-w-[95%]">
+                    ⚡ ${escapeHtml(m.content)}
+                  </div>
+                </div>
+              `;
+            }
+            const isUser = m.role === 'user';
+            return `
+              <div class="flex ${isUser ? 'justify-end' : 'justify-start'}">
+                <div class="max-w-[85%] rounded-xl px-3.5 py-2 text-xs leading-relaxed ${
+                  isUser
+                    ? 'bg-sky-600/25 text-sky-100 border border-sky-500/30'
+                    : 'bg-slate-800/90 text-slate-100 border border-slate-700/80'
+                }">
+                  <div class="flex items-center gap-2 mb-0.5 text-[10px] ${isUser ? 'text-sky-300' : 'text-slate-400'}">
+                    <span class="font-semibold uppercase">${isUser ? 'Caller' : 'TriageLine AI'}</span>
+                    <span>${formatTime(m.created_at)}</span>
+                    ${m.interrupted ? `<span class="px-1 rounded bg-amber-500/20 text-amber-300">interrupted</span>` : ''}
+                  </div>
+                  <div>${escapeHtml(m.content)}</div>
+                </div>
+              </div>
+            `;
+          }).join('');
+          tBody.scrollTop = tBody.scrollHeight;
+        }
+      }
+
+      // Render ER Escalations
+      const escalations = state.er_escalations || [];
+      document.getElementById('er-count-pill').textContent = escalations.length;
+      const erList = document.getElementById('er-list');
+      if (escalations.length === 0) {
+        erList.innerHTML = `<div class="text-xs text-slate-500 text-center py-5">No critical ER escalations flagged.</div>`;
+      } else {
+        erList.innerHTML = escalations.map(e => `
+          <div class="p-3 rounded-lg bg-rose-950/35 border border-rose-500/35">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-rose-200">${escapeHtml(e.patient_name || e.callback_number || 'Unidentified Caller')}</span>
+              ${smsPill(e.sms_clinic_status)}
+            </div>
+            <p class="text-[11px] text-rose-100/90 mt-1">${escapeHtml(e.reason)}</p>
+            <div class="flex items-center justify-between mt-1.5 text-[10px] text-rose-300/70 font-mono">
+              <span>${escapeHtml(e.callback_number || 'No callback')}</span>
+              <span>${formatTime(e.created_at)}</span>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      // Render Appointments Table
+      const appts = state.appointments || [];
+      document.getElementById('appt-count-pill').textContent = `${appts.length} total`;
+      const tbody = document.getElementById('appointments-tbody');
+      if (appts.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" class="py-6 text-center text-slate-500">No appointments booked yet.</td></tr>`;
+      } else {
+        tbody.innerHTML = appts.map(a => `
+          <tr class="hover:bg-slate-800/40">
+            <td class="py-2.5 px-3">
+              <div class="font-semibold text-white">${escapeHtml(a.patient_name)}</div>
+              <div class="text-[10px] text-slate-400 font-mono">${escapeHtml(a.callback_number)}</div>
+            </td>
+            <td class="py-2.5 px-3">
+              <div class="text-slate-200">${escapeHtml(a.display_time)}</div>
+              <div class="text-[10px] text-slate-500">${escapeHtml(a.provider_name)}</div>
+            </td>
+            <td class="py-2.5 px-3">${urgencyBadge(a.urgency_level)}</td>
+            <td class="py-2.5 px-3">${smsPill(a.sms_patient_status)}</td>
+          </tr>
+        `).join('');
+      }
+
+      // Render Remaining Slots Strip
+      const slots = state.slots || [];
+      const strip = document.getElementById('slots-strip');
+      strip.innerHTML = slots.map(s => {
+        if (s.is_booked) {
+          return `<span class="px-2 py-1 rounded text-[10px] bg-slate-800/50 text-slate-600 line-through border border-slate-800">${escapeHtml(s.display_time)}</span>`;
+        }
+        const cls = s.urgency_type === 'URGENT'
+          ? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
+          : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25';
+        return `<span class="px-2 py-1 rounded text-[10px] border ${cls}">${escapeHtml(s.display_time)}</span>`;
+      }).join('');
+    }
+
+    async function fetchState() {
+      try {
+        const res = await fetch('/api/state');
+        if (res.ok) {
+          const data = await res.json();
+          renderState(data);
+        }
+      } catch (err) {
+        console.warn('Polling error:', err);
+      }
+    }
+
+    async function simulateCall(scenario) {
+      try {
+        const res = await fetch('/api/demo/simulate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scenario })
+        });
+        if (res.ok) {
+          const body = await res.json();
+          if (body.call_sid) selectedCallSid = body.call_sid;
+          await fetchState();
+        }
+      } catch (err) {
+        console.error('Demo simulate failed:', err);
+      }
+    }
+
+    function startPolling() {
+      if (pollTimer) return;
+      setConnectionStatus('polling');
+      pollTimer = setInterval(fetchState, 5000);
+    }
+
+    function stopPolling() {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    function connectDashboardWs() {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = `${proto}//${window.location.host}/ws/dashboard`;
+      socket = new WebSocket(url);
+
+      socket.onopen = () => {
+        stopPolling();
+        setConnectionStatus('live');
+      };
+
+      socket.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(event.data);
+          if (payload.data) {
+            if (payload.event && payload.event.call_sid && ['call_started', 'demo_simulated'].includes(payload.type)) {
+              selectedCallSid = payload.event.call_sid;
+            }
+            renderState(payload.data);
+          }
+        } catch (err) {
+          console.error('Bad WS payload:', err);
+        }
+      };
+
+      socket.onclose = () => {
+        startPolling();
+        setTimeout(connectDashboardWs, 3500);
+      };
+
+      socket.onerror = () => {
+        socket.close();
+      };
+    }
+
+    fetchState();
+    connectDashboardWs();
+  </script>
+</body>
+</html>
